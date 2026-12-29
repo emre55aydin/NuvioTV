@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_quality_test_title">Video kalitesi</string>
+    <string name="video_quality_test_hint">Seçtiğiniz üst sınıra kadar desteklenen en iyi kalite. Yoksa normal oynatma kullanılır. Tercih bu cihazda saklanır.</string>
+    <string name="video_quality_test_auto">Otomatik</string>
+    <string name="video_quality_test_experimental">Deneysel 2K kodek uyumluluğu</string>
+</resources>
