@@ -142,6 +142,10 @@ android {
         targetSdk = 36
         versionCode = 1090
         versionName = "1.2.0-beta.11"
+        // Optional 32-bit APK for the separate quality test build.
+        if (providers.gradleProperty("qualityTestArmv7").orNull.toBoolean()) {
+            ndk { abiFilters.add("armeabi-v7a") }
+        }
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")
