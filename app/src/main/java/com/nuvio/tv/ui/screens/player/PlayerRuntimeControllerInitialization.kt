@@ -710,7 +710,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
                 AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION
             )
-            trackSelector = object : DefaultTrackSelector(context, adaptiveTrackSelectionFactory) {
+            trackSelector = object : QualityTrackSelector(context, adaptiveTrackSelectionFactory) {
                 override fun selectAllTracks(
                     mappedTrackInfo: MappedTrackInfo,
                     rendererFormatSupports: Array<out Array<out IntArray>>,
@@ -723,7 +723,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         streamMime.lowercase().contains("mpegurl") ||
                         streamMime.lowercase().contains("m3u8")
                     )
-                    Log.d("NuvioTrackSelector", "selectAllTracks run: streamMime=$streamMime, isHls=$isHls")
+                    val quality = VideoQualityPreference.read(context)
+                    Log.d("NuvioTrackSelector", "selectAllTracks run: streamMime=$streamMime, isHls=$isHls, manualHeight=${quality.height}, experimental=${quality.experimental}")
                     if (isHls) {
                         for (rendererIndex in 0 until mappedTrackInfo.rendererCount) {
                             if (mappedTrackInfo.getRendererType(rendererIndex) == C.TRACK_TYPE_VIDEO) {
@@ -745,7 +746,14 @@ internal fun PlayerRuntimeController.initializePlayer(
                                             val isStandard8Bit = !is10Bit && !isHdr
 
                                             Log.d("NuvioTrackSelector", "Conditions for id=${format.id}: isAvcOrHevc=$isAvcOrHevc, isAtMost1080p=$isAtMost1080p, isStandard8Bit=$isStandard8Bit")
-                                            if (isAvcOrHevc && isAtMost1080p && isStandard8Bit) {
+                                            // Explicit opt-in: extend the existing conservative SDR workaround to QHD,
+                                            // never to 4K. Actual hardware support must still be tested.
+                                            val experimentalQhd = quality.experimental && quality.height >= 1440 &&
+                                                format.width in 1..2560 && format.height in 1..1440 &&
+                                                !codecs.contains("hvc1.2") && !codecs.contains("hev1.2") &&
+                                                !codecs.contains("avc1.6e") &&
+                                                format.colorInfo?.colorTransfer != C.COLOR_TRANSFER_HLG
+                                            if (isAvcOrHevc && (isAtMost1080p || experimentalQhd) && isStandard8Bit) {
                                                 Log.i("NuvioTrackSelector", "Upgraded track support to FORMAT_HANDLED for id=${format.id}")
                                                 rendererFormatSupports[rendererIndex][groupIndex][trackIndex] =
                                                     RendererCapabilities.create(
@@ -801,12 +809,55 @@ internal fun PlayerRuntimeController.initializePlayer(
                     } else {
                         params
                     }
-                    return super.selectAllTracks(
+                    val selections = super.selectAllTracks(
                         mappedTrackInfo,
                         rendererFormatSupports,
                         rendererMixedMimeTypeAdaptationSupports,
                         selectionParams
                     )
+                    if (quality.height == 0 || forceVc1VideoSelection) return selections
+
+                    // Keep audio/subtitle choices intact. Only replace the selected video
+                    // renderer's definition if this stream actually exposes multiple sizes.
+                    for (rendererIndex in 0 until mappedTrackInfo.rendererCount) {
+                        if (mappedTrackInfo.getRendererType(rendererIndex) != C.TRACK_TYPE_VIDEO ||
+                            selections[rendererIndex] == null) continue
+                        val groups = mappedTrackInfo.getTrackGroups(rendererIndex)
+                        val sizes = mutableSetOf<Pair<Int, Int>>()
+                        var bestGroup = -1
+                        var bestTrack = -1
+                        var bestPixels = -1L
+                        var bestBitrate = -1
+                        for (groupIndex in 0 until groups.length) {
+                            val group = groups[groupIndex]
+                            for (trackIndex in 0 until group.length) {
+                                val format = group.getFormat(trackIndex)
+                                if (format.width <= 0 || format.height <= 0) continue
+                                sizes.add(format.width to format.height)
+                                if (format.width > quality.maxWidth || format.height > quality.height) continue
+                                val support = RendererCapabilities.getFormatSupport(
+                                    rendererFormatSupports[rendererIndex][groupIndex][trackIndex]
+                                )
+                                if (support != C.FORMAT_HANDLED) continue
+                                val pixels = format.width.toLong() * format.height
+                                if (pixels > bestPixels || (pixels == bestPixels && format.bitrate > bestBitrate)) {
+                                    bestGroup = groupIndex
+                                    bestTrack = trackIndex
+                                    bestPixels = pixels
+                                    bestBitrate = format.bitrate
+                                }
+                            }
+                        }
+                        if (sizes.size > 1 && bestGroup >= 0) {
+                            val group = groups[bestGroup]
+                            val selected = group.getFormat(bestTrack)
+                            selections[rendererIndex] = ExoTrackSelection.Definition(group, bestTrack)
+                            Log.i("NuvioTrackSelector", "Manual quality: ${selected.width}x${selected.height}, bitrate=${selected.bitrate}, cap=${quality.height}")
+                        } else {
+                            Log.i("NuvioTrackSelector", "Manual quality: no alternate supported variant within cap=${quality.height}; using normal selection")
+                        }
+                    }
+                    return selections
                 }
             }.apply {
                 setParameters(buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true))
