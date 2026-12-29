@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_quality_test_title">Video quality</string>
+    <string name="video_quality_test_hint">Highest supported variant up to your choice. If unavailable, normal playback is used. Preference is saved on this device.</string>
+    <string name="video_quality_test_auto">Automatic</string>
+    <string name="video_quality_test_experimental">Experimental 2K decoder compatibility</string>
+</resources>
