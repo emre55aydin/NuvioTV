@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -259,6 +260,13 @@ fun PlayerScreen(
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsState(initial = false)
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    var qualityPreference by remember { mutableStateOf(VideoQualityPreference.read(context)) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    fun applyQuality(value: VideoQualityPreference) {
+        qualityPreference = value
+        VideoQualityPreference.save(context, value)
+        (viewModel.controller.trackSelector as? QualityTrackSelector)?.refreshVideoQuality()
+    }
     val isRtl = isRtlLayout()
     val containerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -1630,6 +1638,7 @@ fun PlayerScreen(
                 onShowSubtitleDialog = { viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay) },
                 onToggleSubtitles = { viewModel.onEvent(PlayerEvent.OnToggleSubtitles) },
                 onShowSpeedDialog = { viewModel.onEvent(PlayerEvent.OnShowSpeedDialog) },
+                onShowQualityDialog = { showQualityDialog = true },
                 onShowDiscTitles = { viewModel.onEvent(PlayerEvent.OnShowDiscTitles) },
                 onToggleAspectRatio = {
                     Log.d("PlayerScreen", "onToggleAspectRatio called - dispatching event")
@@ -2186,6 +2195,15 @@ fun PlayerScreen(
                 currentTitle = uiState.currentDiscTitle,
                 onTitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectDiscTitle(it)) },
                 onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) }
+            )
+        }
+
+        if (showQualityDialog) {
+            VideoQualityTestDialog(
+                preference = qualityPreference,
+                onSelected = { value -> applyQuality(value); showQualityDialog = false },
+                onExperimental = { applyQuality(qualityPreference.copy(experimental = !qualityPreference.experimental)) },
+                onDismiss = { showQualityDialog = false }
             )
         }
 
@@ -2944,6 +2962,7 @@ private fun PlayerControlsOverlay(
     onShowSubtitleDialog: () -> Unit,
     onToggleSubtitles: () -> Unit,
     onShowSpeedDialog: () -> Unit,
+    onShowQualityDialog: () -> Unit,
     onShowDiscTitles: () -> Unit,
     onToggleAspectRatio: () -> Unit,
     onSwitchPlayerEngine: () -> Unit,
@@ -3297,6 +3316,16 @@ private fun PlayerControlsOverlay(
                                 onDownKey = onHideControls,
                                 onFocused = onResetHideTimer
                             )
+                            if (uiState.internalPlayerEngine == InternalPlayerEngine.EXOPLAYER) {
+                                ControlButton(
+                                    icon = Icons.Default.HighQuality,
+                                    contentDescription = stringResource(R.string.video_quality_test_title),
+                                    onClick = onShowQualityDialog,
+                                    upFocusRequester = progressUpTarget,
+                                    onDownKey = onHideControls,
+                                    onFocused = onResetHideTimer
+                                )
+                            }
                             ControlButton(
                                 icon = Icons.Default.AspectRatio,
                                 iconPainter = customAspectPainter,
@@ -4488,6 +4517,92 @@ internal fun PlayerOverlayButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun VideoQualityTestDialog(
+    preference: VideoQualityPreference,
+    onSelected: (VideoQualityPreference) -> Unit,
+    onExperimental: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val choices = VideoQualityPreference.choices
+    val selectedIndex = choices.indexOf(preference.height).coerceAtLeast(0)
+    val focusRequesters = remember { choices.map { FocusRequester() } }
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
+    LaunchedEffect(Unit) { runCatching { focusRequesters[selectedIndex].requestFocus() } }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.width(440.dp)
+                .clip(RoundedCornerShape(NuvioTheme.radii.xl))
+                .background(NuvioTheme.colors.BackgroundElevated)
+                .padding(NuvioTheme.spacing.lg)
+        ) {
+            Text(
+                text = stringResource(R.string.video_quality_test_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = NuvioTheme.colors.TextPrimary
+            )
+            Text(
+                text = stringResource(R.string.video_quality_test_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = NuvioTheme.colors.TextSecondary,
+                modifier = Modifier.padding(vertical = NuvioTheme.spacing.sm)
+            )
+            LazyColumn(
+                state = state,
+                modifier = Modifier.heightIn(max = 310.dp),
+                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm)
+            ) {
+                itemsIndexed(choices) { index, height ->
+                    val name = when (height) {
+                        0 -> stringResource(R.string.video_quality_test_auto)
+                        720 -> "720p HD"
+                        1080 -> "1080p Full HD"
+                        1440 -> "1440p 2K QHD"
+                        else -> "2160p 4K UHD"
+                    }
+                    Card(
+                        onClick = { onSelected(preference.copy(height = height)) },
+                        modifier = Modifier.focusRequester(focusRequesters[index]).fillMaxWidth(),
+                        colors = CardDefaults.colors(
+                            containerColor = if (height == preference.height) NuvioTheme.colors.Secondary.copy(alpha = 0.2f) else NuvioTheme.colors.BackgroundCard,
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(NuvioTheme.spacing.md),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(name, color = NuvioTheme.colors.TextPrimary)
+                            if (height == preference.height) Icon(Icons.Default.Check, contentDescription = null)
+                        }
+                    }
+                }
+                item {
+                    Card(
+                        onClick = onExperimental,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            focusedContainerColor = NuvioTheme.colors.FocusBackground
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(NuvioTheme.spacing.md),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(stringResource(R.string.video_quality_test_experimental), color = NuvioTheme.colors.TextPrimary, modifier = Modifier.weight(1f))
+                            if (preference.experimental) Icon(Icons.Default.Check, contentDescription = null)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
