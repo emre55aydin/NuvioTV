@@ -710,6 +710,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
                 AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION
             )
+            val qualityPreferencesContext = context.applicationContext
             trackSelector = object : QualityTrackSelector(context, adaptiveTrackSelectionFactory) {
                 override fun selectAllTracks(
                     mappedTrackInfo: MappedTrackInfo,
@@ -723,7 +724,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         streamMime.lowercase().contains("mpegurl") ||
                         streamMime.lowercase().contains("m3u8")
                     )
-                    val quality = VideoQualityPreference.read(context)
+                    val quality = VideoQualityPreference.read(qualityPreferencesContext)
                     Log.d("NuvioTrackSelector", "selectAllTracks run: streamMime=$streamMime, isHls=$isHls, manualHeight=${quality.height}, experimental=${quality.experimental}")
                     if (isHls) {
                         for (rendererIndex in 0 until mappedTrackInfo.rendererCount) {
